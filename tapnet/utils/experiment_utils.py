@@ -114,7 +114,7 @@ class NumpyFileCheckpointer(utils.Checkpointer):
     self._checkpoint_file = os.path.join(config.checkpoint_dir,
                                          'checkpoint.npy')
     self._checkpoint_state = config_dict.ConfigDict()
-    del mode
+    self._is_eval = mode.startswith('eval')
 
   def get_experiment_state(self, ckpt_series: str) -> config_dict.ConfigDict:
     """Returns the experiment state for a given checkpoint series."""
@@ -157,9 +157,14 @@ class NumpyFileCheckpointer(utils.Checkpointer):
     experiment_state = self.get_experiment_state(ckpt_series)
     with tf.io.gfile.GFile(self._checkpoint_file, 'rb') as fp:
       ckpt_state = np.load(fp, allow_pickle=True).item()
-    experiment_state.global_step = int(ckpt_state['global_step'])
+    if self._is_eval:
+      experiment_state.global_step = int(ckpt_state.get('global_step', 0))
+    else:
+      experiment_state.global_step = int(ckpt_state['global_step'])
     exp_mod = experiment_state.experiment_module
     for attr, name in exp_mod.CHECKPOINT_ATTRS.items():
+      if self._is_eval and name == 'opt_state' and name not in ckpt_state:
+        continue
       setattr(exp_mod, attr, utils.bcast_local_devices(ckpt_state[name]))
 
   def restore_path(self, ckpt_series: str) -> Optional[str]:
