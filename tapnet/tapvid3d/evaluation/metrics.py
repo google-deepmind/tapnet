@@ -189,6 +189,15 @@ def compute_tapvid3d_metrics(
   pred_occluded = einops.rearrange(pred_occluded, f'{order} -> {output_order}')
   gt_tracks = einops.rearrange(gt_tracks, f'{order} d -> {output_order} d')
   pred_tracks = einops.rearrange(pred_tracks, f'{order} d -> {output_order} d')
+  if (
+      query_points is not None
+      and output_order == '() n t'
+      and np.ndim(query_points) == 2
+  ):
+    # The tracks just gained a singleton batch axis above, so [n, 3] query
+    # points need the same axis before they index into [1, n, t] tracks.
+    # local_neighborhood keeps 'n t' order and is intentionally excluded.
+    query_points = np.asarray(query_points)[np.newaxis]
 
   summing_axis = (-1,) if get_trackwise_metrics else (-2, -1)
   evaluation_weights = np.ones(gt_occluded.shape)
@@ -221,6 +230,26 @@ def compute_tapvid3d_metrics(
               thresh=local_neighborhood_thresh,
           )
       )
+      if not get_trackwise_metrics:
+        # Grouping leaves [n, ...] arrays with no video axis. Without one,
+        # summing over (-2, -1) collapses each metric to a scalar and the
+        # threshold averages below cannot stack along axis -2. Restore the
+        # singleton video axis the other scalings return, so per-video
+        # metrics have shape [1]. Trackwise output keeps its [n] shape.
+        grouped = (
+            gt_occluded,
+            gt_tracks,
+            pred_occluded,
+            pred_tracks,
+            evaluation_weights,
+        )
+        (
+            gt_occluded,
+            gt_tracks,
+            pred_occluded,
+            pred_tracks,
+            evaluation_weights,
+        ) = (np.expand_dims(x, axis=0) for x in grouped)
   else:
     either_occluded = np.logical_or(gt_occluded, pred_occluded)
     nan_mat = np.full(pred_norms.shape, np.nan)
